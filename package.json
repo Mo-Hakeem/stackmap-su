@@ -1,0 +1,27 @@
+{
+  "name": "stackmap-su",
+  "displayName": "StackMap — GCC Stack Usage Analyzer",
+  "description": "Analyze GCC -fstack-usage (.su) files: rank functions by stack bytes, flag dynamic/unbounded frames, scan entire build folders, and export CSV.",
+  "version": "0.1.0",
+  "publisher": "MohamedHakeem",
+  "license": "MIT",
+  "icon": "icon.png",
+  "repository": { "type": "git", "url": "https://github.com/Mo-Hakeem/stackmap-su.git" },
+  "keywords": ["stack", "stack-usage", "gcc", "fstack-usage", "embedded", "firmware", "su"],
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Visualization", "Other"],
+  "activationEvents": [],
+  "main": "./out/extension.js",
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "stackmap.suView",
+        "displayName": "StackMap Analyzer",
+        "selector": [{ "filenamePattern": "*.su" }],
+        "priority": "default"
+      }
+    ]
+  },
+  "scripts": { "vscode:prepublish": "npm run compile", "compile": "tsc -p ./", "watch": "tsc -watch -p ./" },
+  "devDependencies": { "@types/node": "^20.0.0", "@types/vscode": "^1.85.0", "typescript": "^5.4.0" }
+}
