@@ -1,5 +1,7 @@
 # StackMap — GCC Stack Usage Analyzer
 
+![StackMap Preview](https://raw.githubusercontent.com/Mo-Hakeem/stackmap-su/main/screenshots/preview.png)
+
 Analyze GCC `-fstack-usage` (`.su`) files directly in VS Code to catch stack-heavy functions and stack-overflow risks before they hit your target MCU.
 
 ---

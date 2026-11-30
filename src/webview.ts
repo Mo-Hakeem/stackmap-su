@@ -117,7 +117,7 @@ document.getElementById('scanBtn').addEventListener('click', () => { if (vscode)
 document.getElementById('expCsvBtn').addEventListener('click', () => {
   const lines = ['Function,Bytes,Kind,File,Line'];
   for (const e of DATA.entries) lines.push([JSON.stringify(e.func), e.bytes, e.kind, JSON.stringify(e.file), e.line].join(','));
-  if (vscode) vscode.postMessage({ type: 'exportCsv', content: lines.join('\n') });
+  if (vscode) vscode.postMessage({ type: 'exportCsv', content: lines.join('\\n') });
 });
 window.addEventListener('message', (e) => {
   if (e.data && e.data.type === 'update' && e.data.payload) { DATA = e.data.payload; render(); }
