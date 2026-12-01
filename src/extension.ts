@@ -26,9 +26,28 @@ class StackViewProvider implements vscode.CustomReadonlyEditorProvider {
     const baseName = path.basename(fsPath) || fsPath;
     webviewPanel.title = `${baseName} (stack)`;
 
-    const raw = await vscode.workspace.fs.readFile(document.uri);
-    const entries = parseStackUsage(Buffer.from(raw).toString('utf8'));
-    webviewPanel.webview.html = getStackWebviewContent(entries, baseName, 1);
+    let initialized = false;
+    const load = async () => {
+      try {
+        const raw = await vscode.workspace.fs.readFile(document.uri);
+        const entries = parseStackUsage(Buffer.from(raw).toString('utf8'));
+        if (!initialized) {
+          initialized = true;
+          webviewPanel.webview.html = getStackWebviewContent(entries, baseName, 1);
+        } else {
+          void webviewPanel.webview.postMessage({
+            type: 'update',
+            payload: { titleName: baseName, fileCount: 1, entries },
+          });
+        }
+      } catch (err) {
+        initialized = false;
+        webviewPanel.webview.html = `<!DOCTYPE html><body style="font-family:sans-serif;padding:16px;color:#f48771">
+          Failed to parse stack usage file: ${String(err)}</body>`;
+      }
+    };
+
+    await load();
 
     const msgSub = webviewPanel.webview.onDidReceiveMessage(async (msg) => {
       if (!msg || typeof msg !== 'object') return;
@@ -38,7 +57,11 @@ class StackViewProvider implements vscode.CustomReadonlyEditorProvider {
           const files = collectSuFiles(picked[0].fsPath);
           const all: StackEntry[] = [];
           for (const f of files) {
-            all.push(...parseStackUsage(fs.readFileSync(f, 'utf8')));
+            try {
+              all.push(...parseStackUsage(fs.readFileSync(f, 'utf8')));
+            } catch {
+              // Skip unreadable or malformed .su files during folder scans.
+            }
           }
           all.sort((a, b) => b.bytes - a.bytes);
           void webviewPanel.webview.postMessage({
@@ -52,7 +75,22 @@ class StackViewProvider implements vscode.CustomReadonlyEditorProvider {
       }
     });
 
-    webviewPanel.onDidDispose(() => { msgSub.dispose(); });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleLoad = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { void load(); }, 250);
+    };
+    const watcher = vscode.workspace.createFileSystemWatcher(
+      new vscode.RelativePattern(vscode.Uri.file(path.dirname(fsPath)), baseName)
+    );
+    watcher.onDidChange(scheduleLoad);
+    watcher.onDidCreate(scheduleLoad);
+
+    webviewPanel.onDidDispose(() => {
+      if (timer) clearTimeout(timer);
+      watcher.dispose();
+      msgSub.dispose();
+    });
   }
 }
 

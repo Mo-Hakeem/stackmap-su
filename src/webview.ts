@@ -46,6 +46,10 @@ export function getStackWebviewContent(entries: StackEntry[], titleName: string,
   .k-dynamic { background: rgba(248,81,73,0.22); color: #f48771; }
   .mini-bar { display: inline-block; height: 6px; border-radius: 3px; background: #e11d48; vertical-align: middle; }
   .muted { color: var(--vscode-descriptionForeground, #888); }
+  .section-bar { display: flex; justify-content: space-between; align-items: center; margin: 4px 0 10px; }
+  .file-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .file-card { padding: 8px; }
+  .file-card table { margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -62,21 +66,29 @@ export function getStackWebviewContent(entries: StackEntry[], titleName: string,
 const vscode = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : null;
 let DATA = ${payload};
 let sort = { key: 'bytes', dir: -1 };
+let collapsedFiles = new Set();
 const titleEl = document.getElementById('title');
 const searchEl = document.getElementById('search');
 const contentEl = document.getElementById('content');
 
-function esc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function esc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 
 function render() {
   titleEl.textContent = DATA.titleName + ' (' + DATA.fileCount + ' file' + (DATA.fileCount === 1 ? '' : 's') + ')';
   const q = searchEl.value.trim().toLowerCase();
-  const rows = DATA.entries
-    .filter(e => !q || e.func.toLowerCase().includes(q) || e.file.toLowerCase().includes(q) || e.kind.toLowerCase().includes(q))
-    .slice()
-    .sort((a, b) => typeof a[sort.key] === 'string' ? a[sort.key].localeCompare(b[sort.key]) * sort.dir : (a[sort.key] - b[sort.key]) * sort.dir);
+  const match = (e) => !q || e.func.toLowerCase().includes(q) || e.file.toLowerCase().includes(q) || e.kind.toLowerCase().includes(q);
+  const cmp = (a, b) => typeof a[sort.key] === 'string' ? a[sort.key].localeCompare(b[sort.key]) * sort.dir : (a[sort.key] - b[sort.key]) * sort.dir;
+  const byFile = new Map();
+  for (const e of DATA.entries) {
+    if (!match(e)) continue;
+    const arr = byFile.get(e.file);
+    if (arr) arr.push(e); else byFile.set(e.file, [e]);
+  }
+  const groups = Array.from(byFile.entries())
+    .map(([file, items]) => ({ file, items: items.sort(cmp) }))
+    .sort((a, b) => (b.items[0] ? b.items[0].bytes : 0) - (a.items[0] ? a.items[0].bytes : 0) || a.file.localeCompare(b.file));
 
-  const maxB = rows.reduce((m, r) => Math.max(m, r.bytes), 1);
+  const maxB = DATA.entries.reduce((m, r) => Math.max(m, r.bytes), 1);
   const top = DATA.entries[0];
   const dynCount = DATA.entries.filter(e => e.kind.includes('dynamic')).length;
 
@@ -86,26 +98,55 @@ function render() {
     '<div class="card"><div class="card-title">Dynamic / Unbounded</div><div class="card-val mono" style="color:' + (dynCount ? '#f48771' : '#89d185') + ';">' + dynCount + '</div></div>' +
   '</div>';
 
-  html += '<table><thead><tr>' +
-    '<th data-s="func">Function</th><th class="num" data-s="bytes">Stack (B)</th><th data-s="kind">Kind</th><th data-s="file">Source File</th><th class="num" data-s="line">Line</th><th>Bar</th>' +
-  '</tr></thead><tbody>';
-  for (const e of rows.slice(0, 2000)) {
-    const w = e.bytes > 0 ? Math.max(2, Math.round((e.bytes / maxB) * 120)) : 0;
-    const kCls = e.kind.includes('dynamic') ? 'k-dynamic' : e.kind.includes('bounded') ? 'k-bounded' : 'k-static';
-    html += '<tr>' +
-      '<td class="mono"><strong>' + esc(e.func) + '</strong></td>' +
-      '<td class="num mono">' + e.bytes + '</td>' +
-      '<td><span class="pill mono ' + kCls + '">' + esc(e.kind) + '</span></td>' +
-      '<td class="mono muted">' + esc(e.file) + '</td>' +
-      '<td class="num mono muted">' + e.line + '</td>' +
-      '<td>' + (w ? '<span class="mini-bar" style="width:' + w + 'px"></span>' : '') + '</td>' +
-    '</tr>';
+  html += '<div class="section-bar"><span class="muted">Files (' + groups.length + ')</span>' +
+    '<span style="display:inline-flex;gap:6px;">' +
+      '<button id="expandFilesBtn" type="button">Expand All</button>' +
+      '<button id="collapseFilesBtn" type="button">Collapse All</button>' +
+    '</span></div>';
+
+  for (const g of groups) {
+    const col = collapsedFiles.has(g.file);
+    const maxFile = g.items.length ? g.items[0].bytes : 0;
+    html += '<div class="card file-card">' +
+      '<div class="file-head">' +
+        '<button data-togglefile="' + esc(g.file) + '" type="button" style="padding:1px 6px;">' + (col ? '&#9656; ' : '&#9662; ') + '</button>' +
+        '<span class="mono" style="color:var(--vscode-symbolIcon-structForeground,#c586c0);font-weight:600;font-size:13px;">' + esc(g.file) + '</span>' +
+        '<span class="muted mono">' + g.items.length + ' function' + (g.items.length === 1 ? '' : 's') + ' &bull; max ' + maxFile + ' B</span>' +
+      '</div>';
+    if (!col) {
+      html += '<table><thead><tr>' +
+        '<th data-s="func">Function</th><th class="num" data-s="bytes">Stack (B)</th><th data-s="kind">Kind</th><th data-s="file">Source File</th><th class="num" data-s="line">Line</th><th>Bar</th>' +
+      '</tr></thead><tbody>';
+      for (const e of g.items.slice(0, 2000)) {
+        const w = e.bytes > 0 ? Math.max(2, Math.round((e.bytes / maxB) * 120)) : 0;
+        const kCls = e.kind.includes('dynamic') ? 'k-dynamic' : e.kind.includes('bounded') ? 'k-bounded' : 'k-static';
+        html += '<tr>' +
+          '<td class="mono"><strong>' + esc(e.func) + '</strong></td>' +
+          '<td class="num mono">' + e.bytes + '</td>' +
+          '<td><span class="pill mono ' + kCls + '">' + esc(e.kind) + '</span></td>' +
+          '<td class="mono muted">' + esc(e.file) + '</td>' +
+          '<td class="num mono muted">' + e.line + '</td>' +
+          '<td>' + (w ? '<span class="mini-bar" style="width:' + w + 'px"></span>' : '') + '</td>' +
+        '</tr>';
+      }
+      html += '</tbody></table>';
+      if (g.items.length > 2000) html += '<div class="muted" style="margin-top:6px;">Showing 2000 of ' + g.items.length + ' functions in this file</div>';
+    }
+    html += '</div>';
   }
-  html += '</tbody></table>';
   contentEl.innerHTML = html;
 }
 
 contentEl.addEventListener('click', (e) => {
+  const tf = e.target.closest('[data-togglefile]');
+  if (tf) {
+    const f = tf.dataset.togglefile;
+    if (collapsedFiles.has(f)) collapsedFiles.delete(f); else collapsedFiles.add(f);
+    render();
+    return;
+  }
+  if (e.target.id === 'expandFilesBtn') { collapsedFiles.clear(); render(); return; }
+  if (e.target.id === 'collapseFilesBtn') { DATA.entries.forEach(en => collapsedFiles.add(en.file)); render(); return; }
   const th = e.target.closest('th[data-s]');
   if (!th) return;
   const k = th.dataset.s;
