@@ -1,0 +1,2 @@
+const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const path=require('node:path');const {parseStackUsage}=require('../out/parser.js');const fx=n=>path.join(__dirname,'fixtures',n);
+test('parseStackUsage heavy sample',()=>{const e=parseStackUsage(fs.readFileSync(fx('stack_usage.su'),'utf8'));assert.ok(e.length>=700);assert.ok(e[0].bytes>=e[e.length-1].bytes);assert.ok(e.some(x=>x.kind.includes('dynamic')));});
