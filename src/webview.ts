@@ -44,6 +44,7 @@ export function getStackWebviewContent(entries: StackEntry[], titleName: string,
   .k-static { background: rgba(46,160,67,0.2); color: #89d185; }
   .k-bounded { background: rgba(210,153,34,0.22); color: #cca700; }
   .k-dynamic { background: rgba(248,81,73,0.22); color: #f48771; }
+  .over-budget td { background: rgba(248,81,73,0.07); }
   .mini-bar { display: inline-block; height: 6px; border-radius: 3px; background: #e11d48; vertical-align: middle; }
   .muted { color: var(--vscode-descriptionForeground, #888); }
   .section-bar { display: flex; justify-content: space-between; align-items: center; margin: 4px 0 10px; }
@@ -57,7 +58,9 @@ export function getStackWebviewContent(entries: StackEntry[], titleName: string,
   <span id="title" class="mono" style="font-weight:600;font-size:13px;"></span>
   <input id="search" type="text" placeholder="Filter function, file, kind...">
   <span class="right">
+    <label>Budget <input id="budget" type="number" value="512" min="0" style="width:80px;"></label>
     <label><input type="checkbox" id="flatMode"> Flat table</label>
+    <button id="diffBtn" type="button">Compare Baseline</button>
     <button id="scanBtn" type="button">Scan Build Folder (.su)</button>
     <button id="expCsvBtn" type="button">Export CSV</button>
   </span>
@@ -69,6 +72,10 @@ let DATA = ${payload};
 let sort = { key: 'bytes', dir: -1 };
 let flatMode = false;
 let collapsedFiles = new Set();
+let BASE = null;
+let budget = 512;
+let baseMap = new Map();
+const budgetEl = document.getElementById('budget');
 const titleEl = document.getElementById('title');
 const searchEl = document.getElementById('search');
 const contentEl = document.getElementById('content');
@@ -78,10 +85,14 @@ function esc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&
 function entryRow(e, maxB) {
   const w = e.bytes > 0 ? Math.max(2, Math.round((e.bytes / maxB) * 120)) : 0;
   const kCls = e.kind.includes('bounded') ? 'k-bounded' : e.kind.includes('dynamic') ? 'k-dynamic' : 'k-static';
+  const over = e.bytes > budget;
+  const b0 = baseMap.get(e.file + ':' + e.line + ':' + e.func);
+  const delta = BASE && b0 !== undefined ? e.bytes - b0 : null;
+  const deltaHtml = delta !== null && delta !== 0 ? ' <span style="color:' + (delta > 0 ? '#f48771' : '#89d185') + ';">(' + (delta > 0 ? '+' : '') + delta + ')</span>' : '';
   const openAttrs = ' data-openfile="' + esc(e.file) + '" data-openline="' + e.line + '" style="cursor:pointer;"';
-  return '<tr>' +
+  return '<tr class="' + (over ? 'over-budget' : '') + '">' +
     '<td class="mono"><strong>' + esc(e.func) + '</strong></td>' +
-    '<td class="num mono">' + e.bytes + '</td>' +
+    '<td class="num mono" style="' + (over ? 'color:#f48771;font-weight:600;' : '') + '">' + e.bytes + deltaHtml + '</td>' +
     '<td><span class="pill mono ' + kCls + '">' + esc(e.kind) + '</span></td>' +
     '<td class="mono muted"' + openAttrs + '>' + esc(e.file) + '</td>' +
     '<td class="num mono muted"' + openAttrs + '>' + e.line + '</td>' +
@@ -111,11 +122,21 @@ function render() {
   const maxB = visible.reduce((m, r) => Math.max(m, r.bytes), 1);
   const top = visible.reduce((m, e) => (!m || e.bytes > m.bytes ? e : m), null);
   const dynCount = visible.filter(e => e.kind.includes('dynamic') && !e.kind.includes('bounded')).length;
+  baseMap = BASE ? new Map(BASE.entries.map(x => [x.file + ':' + x.line + ':' + x.func, x.bytes])) : new Map();
+  let baseDelta = 0, baseAdded = 0, baseRemoved = 0;
+  if (BASE) {
+    const curKeys = new Set(DATA.entries.map(e => e.file + ':' + e.line + ':' + e.func));
+    for (const e of DATA.entries) { const b0 = baseMap.get(e.file + ':' + e.line + ':' + e.func); if (b0 !== undefined) baseDelta += e.bytes - b0; else baseAdded++; }
+    for (const k of baseMap.keys()) if (!curKeys.has(k)) baseRemoved++;
+  }
+  const overCount = visible.filter(e => e.bytes > budget).length;
 
   let html = '<div class="cards">' +
     '<div class="card"><div class="card-title">Functions</div><div class="card-val mono">' + DATA.entries.length.toLocaleString() + '</div></div>' +
     '<div class="card"><div class="card-title">Max Frame</div><div class="card-val mono">' + (top ? top.bytes + ' B (' + esc(top.func) + ')' : '-') + '</div></div>' +
     '<div class="card"><div class="card-title">Dynamic / Unbounded</div><div class="card-val mono" style="color:' + (dynCount ? '#f48771' : '#89d185') + ';">' + dynCount + '</div></div>' +
+    '<div class="card"><div class="card-title">Over Budget (' + budget + ' B)</div><div class="card-val mono" style="color:' + (overCount ? '#f48771' : '#89d185') + ';">' + overCount + '</div></div>' +
+    (BASE ? '<div class="card"><div class="card-title">vs Baseline</div><div class="card-val mono">' + (baseDelta >= 0 ? '+' : '') + baseDelta + ' B</div><div class="muted mono" style="font-size:11px;">' + baseAdded + ' added, ' + baseRemoved + ' removed</div></div>' : '') +
   '</div>';
 
   if (flatMode) {
@@ -180,6 +201,8 @@ contentEl.addEventListener('click', (e) => {
 });
 searchEl.addEventListener('input', render);
 document.getElementById('flatMode').addEventListener('change', (e) => { flatMode = e.target.checked; render(); });
+budgetEl.addEventListener('input', () => { budget = parseInt(budgetEl.value, 10) || 0; render(); });
+document.getElementById('diffBtn').addEventListener('click', () => { if (vscode) vscode.postMessage({ type: 'pickBaseline' }); });
 document.getElementById('scanBtn').addEventListener('click', () => { if (vscode) vscode.postMessage({ type: 'scanFolder' }); });
 document.getElementById('expCsvBtn').addEventListener('click', () => {
   const lines = ['Function,Bytes,Kind,File,Line'];
@@ -188,6 +211,7 @@ document.getElementById('expCsvBtn').addEventListener('click', () => {
 });
 window.addEventListener('message', (e) => {
   if (e.data && e.data.type === 'update' && e.data.payload) { DATA = e.data.payload; render(); }
+  else if (e.data && e.data.type === 'baseline' && e.data.payload) { BASE = e.data.payload; render(); }
 });
 render();
 </script>

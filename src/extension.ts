@@ -93,6 +93,16 @@ class StackViewProvider implements vscode.CustomReadonlyEditorProvider {
         } catch {
           void vscode.window.showWarningMessage('Could not open ' + p);
         }
+      } else if (msg.type === 'pickBaseline') {
+        const picked = await vscode.window.showOpenDialog({ canSelectFiles: true, canSelectFolders: false, filters: { 'Stack usage': ['su'] }, defaultUri: vscode.Uri.file(path.dirname(fsPath)) });
+        if (picked && picked[0]) {
+          try {
+            const entries = parseStackUsage(Buffer.from(await vscode.workspace.fs.readFile(picked[0])).toString('utf8'));
+            void webviewPanel.webview.postMessage({ type: 'baseline', payload: { fileName: path.basename(picked[0].fsPath), entries } });
+          } catch (err) {
+            void vscode.window.showErrorMessage('Failed to parse baseline: ' + String(err));
+          }
+        }
       } else if (msg.type === 'exportCsv' && typeof msg.content === 'string') {
         const target = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(fsPath + '.csv'), filters: { CSV: ['csv'] } });
         if (target) await vscode.workspace.fs.writeFile(target, Buffer.from(msg.content, 'utf8'));
