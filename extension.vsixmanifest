@@ -1,8 +1,8 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
     <Identity Language="en-US" Id="stackmap-su" Version="0.3.0" Publisher="MohamedHakeem" />
-    <DisplayName>StackMap â€” GCC Stack Usage Analyzer</DisplayName>
+    <DisplayName>StackMap — GCC Stack Usage Analyzer</DisplayName>
     <Description xml:space="preserve">Analyze GCC -fstack-usage (.su) files: rank functions by stack bytes, flag dynamic/unbounded frames, scan entire build folders, and export CSV.</Description>
     <Tags>stack,stack-usage,gcc,embedded,firmware,su</Tags>
     <Categories>Visualization,Other</Categories>
