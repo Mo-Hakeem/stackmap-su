@@ -4,10 +4,18 @@ import * as vscode from 'vscode';
 import { parseStackUsage, StackEntry } from './parser';
 import { getStackWebviewContent } from './webview';
 
-function collectSuFiles(dir: string, out: string[] = []): string[] {
-  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+async function collectSuFiles(dir: string, out: string[] = [], depth = 0): Promise<string[]> {
+  if (depth > 8 || out.length >= 2000) return out;
+  let ents: fs.Dirent[];
+  try {
+    ents = await fs.promises.readdir(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const ent of ents) {
+    if (out.length >= 2000) break;
     const full = path.join(dir, ent.name);
-    if (ent.isDirectory()) collectSuFiles(full, out);
+    if (ent.isDirectory()) await collectSuFiles(full, out, depth + 1);
     else if (ent.isFile() && ent.name.endsWith('.su')) out.push(full);
   }
   return out;
@@ -27,8 +35,26 @@ class StackViewProvider implements vscode.CustomReadonlyEditorProvider {
     webviewPanel.title = `${baseName} (stack)`;
 
     let initialized = false;
+    let scanDir: string | null = null;
+    const scanFolder = async (dir: string) => {
+      const files = await collectSuFiles(dir);
+      const all: StackEntry[] = [];
+      for (const f of files) {
+        try {
+          all.push(...parseStackUsage(await fs.promises.readFile(f, 'utf8')));
+        } catch {
+          // Skip unreadable or malformed .su files during folder scans.
+        }
+      }
+      all.sort((a, b) => b.bytes - a.bytes);
+      void webviewPanel.webview.postMessage({
+        type: 'update',
+        payload: { titleName: path.basename(dir), fileCount: files.length, entries: all },
+      });
+    };
     const load = async () => {
       try {
+        if (scanDir) { await scanFolder(scanDir); return; }
         const raw = await vscode.workspace.fs.readFile(document.uri);
         const entries = parseStackUsage(Buffer.from(raw).toString('utf8'));
         if (!initialized) {
@@ -43,7 +69,7 @@ class StackViewProvider implements vscode.CustomReadonlyEditorProvider {
       } catch (err) {
         initialized = false;
         webviewPanel.webview.html = `<!DOCTYPE html><body style="font-family:sans-serif;padding:16px;color:#f48771">
-          Failed to parse stack usage file: ${String(err)}</body>`;
+          Failed to parse stack usage file: ${String(err).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</body>`;
       }
     };
 
@@ -54,20 +80,8 @@ class StackViewProvider implements vscode.CustomReadonlyEditorProvider {
       if (msg.type === 'scanFolder') {
         const picked = await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, defaultUri: vscode.Uri.file(path.dirname(fsPath)) });
         if (picked && picked[0]) {
-          const files = collectSuFiles(picked[0].fsPath);
-          const all: StackEntry[] = [];
-          for (const f of files) {
-            try {
-              all.push(...parseStackUsage(fs.readFileSync(f, 'utf8')));
-            } catch {
-              // Skip unreadable or malformed .su files during folder scans.
-            }
-          }
-          all.sort((a, b) => b.bytes - a.bytes);
-          void webviewPanel.webview.postMessage({
-            type: 'update',
-            payload: { titleName: path.basename(picked[0].fsPath), fileCount: files.length, entries: all },
-          });
+          scanDir = picked[0].fsPath;
+          await scanFolder(scanDir);
         }
       } else if (msg.type === 'exportCsv' && typeof msg.content === 'string') {
         const target = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(fsPath + '.csv'), filters: { CSV: ['csv'] } });
