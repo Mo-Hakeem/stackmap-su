@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { parseStackUsage, StackEntry } from './parser';
+import { computeWcss, parseCallGraph, parseStackUsage, StackEntry } from './parser';
 import { getStackWebviewContent } from './webview';
 
 async function collectSuFiles(dir: string, out: string[] = [], depth = 0): Promise<string[]> {
@@ -92,6 +92,18 @@ class StackViewProvider implements vscode.CustomReadonlyEditorProvider {
           await vscode.window.showTextDocument(doc, { selection: new vscode.Range(line - 1, 0, line - 1, 0) });
         } catch {
           void vscode.window.showWarningMessage('Could not open ' + p);
+        }
+      } else if (msg.type === 'pickCallGraph') {
+        const picked = await vscode.window.showOpenDialog({ canSelectFiles: true, canSelectFolders: false, filters: { 'Call graph': ['ci', 'cg', 'txt', 'map'], 'All files': ['*'] }, defaultUri: vscode.Uri.file(path.dirname(fsPath)) });
+        if (picked && picked[0]) {
+          try {
+            const text = Buffer.from(await vscode.workspace.fs.readFile(picked[0])).toString('utf8');
+            const edges = parseCallGraph(text);
+            void webviewPanel.webview.postMessage({ type: 'callgraph', payload: { fileName: path.basename(picked[0].fsPath), edges } });
+            if (!edges.length) void vscode.window.showWarningMessage('No call edges found in ' + picked[0].fsPath);
+          } catch (err) {
+            void vscode.window.showErrorMessage('Failed to parse call graph: ' + String(err));
+          }
         }
       } else if (msg.type === 'pickBaseline') {
         const picked = await vscode.window.showOpenDialog({ canSelectFiles: true, canSelectFolders: false, filters: { 'Stack usage': ['su'] }, defaultUri: vscode.Uri.file(path.dirname(fsPath)) });

@@ -61,6 +61,7 @@ export function getStackWebviewContent(entries: StackEntry[], titleName: string,
     <label>Budget <input id="budget" type="number" value="512" min="0" style="width:80px;"></label>
     <label><input type="checkbox" id="flatMode"> Flat table</label>
     <button id="diffBtn" type="button">Compare Baseline</button>
+    <button id="cgBtn" type="button" title="Load call-graph file (.ci/.txt) for WCSS estimate">Call Graph</button>
     <button id="scanBtn" type="button">Scan Build Folder (.su)</button>
     <button id="expCsvBtn" type="button">Export CSV</button>
   </span>
@@ -73,6 +74,8 @@ let sort = { key: 'bytes', dir: -1 };
 let flatMode = false;
 let collapsedFiles = new Set();
 let BASE = null;
+let CG_EDGES = [];
+let WCSS = new Map();
 let budget = 512;
 let baseMap = new Map();
 const budgetEl = document.getElementById('budget');
@@ -82,6 +85,31 @@ const contentEl = document.getElementById('content');
 
 function esc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 
+function computeWcssJs() {
+  WCSS = new Map();
+  if (!CG_EDGES.length) return;
+  const own = new Map();
+  for (const e of DATA.entries) own.set(e.func, Math.max(own.get(e.func) || 0, e.bytes));
+  const callees = new Map();
+  for (const e of CG_EDGES) {
+    if (!callees.has(e.caller)) callees.set(e.caller, []);
+    callees.get(e.caller).push(e.callee);
+  }
+  const memo = new Map(), visiting = new Set();
+  const w = (f) => {
+    if (memo.has(f)) return memo.get(f);
+    if (visiting.has(f)) return own.get(f) || 0;
+    visiting.add(f);
+    let best = 0;
+    for (const c of callees.get(f) || []) best = Math.max(best, w(c));
+    visiting.delete(f);
+    const v = (own.get(f) || 0) + best;
+    memo.set(f, v);
+    return v;
+  };
+  for (const f of own.keys()) WCSS.set(f, w(f));
+}
+
 function entryRow(e, maxB) {
   const w = e.bytes > 0 ? Math.max(2, Math.round((e.bytes / maxB) * 120)) : 0;
   const kCls = e.kind.includes('bounded') ? 'k-bounded' : e.kind.includes('dynamic') ? 'k-dynamic' : 'k-static';
@@ -90,10 +118,13 @@ function entryRow(e, maxB) {
   const delta = BASE && b0 !== undefined ? e.bytes - b0 : null;
   const deltaHtml = delta !== null && delta !== 0 ? ' <span style="color:' + (delta > 0 ? '#f48771' : '#89d185') + ';">(' + (delta > 0 ? '+' : '') + delta + ')</span>' : '';
   const openAttrs = ' data-openfile="' + esc(e.file) + '" data-openline="' + e.line + '" style="cursor:pointer;"';
+  const wcss = WCSS.get(e.func);
+  const wcssHtml = wcss !== undefined ? '<td class="num mono" style="color:' + (wcss > budget ? '#f48771' : '#9cdcfe') + ';font-weight:600;">' + wcss + '</td>' : '<td class="num mono muted">-</td>';
   return '<tr class="' + (over ? 'over-budget' : '') + '">' +
     '<td class="mono"><strong>' + esc(e.func) + '</strong></td>' +
     '<td class="num mono" style="' + (over ? 'color:#f48771;font-weight:600;' : '') + '">' + e.bytes + deltaHtml + '</td>' +
     '<td><span class="pill mono ' + kCls + '">' + esc(e.kind) + '</span></td>' +
+    wcssHtml +
     '<td class="mono muted"' + openAttrs + '>' + esc(e.file) + '</td>' +
     '<td class="num mono muted"' + openAttrs + '>' + e.line + '</td>' +
     '<td>' + (w ? '<span class="mini-bar" style="width:' + w + 'px"></span>' : '') + '</td>' +
@@ -142,7 +173,7 @@ function render() {
   if (flatMode) {
     const rows = visible.slice().sort(cmp);
     html += '<div class="section-bar"><span class="muted">All functions (' + rows.length + ')</span></div>' +
-      '<table><thead><tr><th data-s="func">Function</th><th class="num" data-s="bytes">Stack (B)</th><th data-s="kind">Kind</th><th data-s="file">Source File</th><th class="num" data-s="line">Line</th><th>Bar</th></tr></thead><tbody>';
+      '<table><thead><tr><th data-s="func">Function</th><th class="num" data-s="bytes">Stack (B)</th><th data-s="kind">Kind</th><th>WCSS</th><th data-s="file">Source File</th><th class="num" data-s="line">Line</th><th>Bar</th></tr></thead><tbody>';
     for (const e of rows.slice(0, 2000)) html += entryRow(e, maxB);
     html += '</tbody></table>';
     if (rows.length > 2000) html += '<div class="muted" style="margin-top:6px;">Showing 2000 of ' + rows.length + ' functions</div>';
@@ -167,7 +198,7 @@ function render() {
       '</div>';
     if (!col) {
       html += '<table><thead><tr>' +
-        '<th data-s="func">Function</th><th class="num" data-s="bytes">Stack (B)</th><th data-s="kind">Kind</th><th data-s="file">Source File</th><th class="num" data-s="line">Line</th><th>Bar</th>' +
+        '<th data-s="func">Function</th><th class="num" data-s="bytes">Stack (B)</th><th data-s="kind">Kind</th><th>WCSS</th><th data-s="file">Source File</th><th class="num" data-s="line">Line</th><th>Bar</th>' +
       '</tr></thead><tbody>';
       for (const e of g.items.slice(0, 2000)) html += entryRow(e, maxB);
       html += '</tbody></table>';
@@ -203,6 +234,7 @@ searchEl.addEventListener('input', render);
 document.getElementById('flatMode').addEventListener('change', (e) => { flatMode = e.target.checked; render(); });
 budgetEl.addEventListener('input', () => { budget = parseInt(budgetEl.value, 10) || 0; render(); });
 document.getElementById('diffBtn').addEventListener('click', () => { if (vscode) vscode.postMessage({ type: 'pickBaseline' }); });
+document.getElementById('cgBtn').addEventListener('click', () => { if (vscode) vscode.postMessage({ type: 'pickCallGraph' }); });
 document.getElementById('scanBtn').addEventListener('click', () => { if (vscode) vscode.postMessage({ type: 'scanFolder' }); });
 document.getElementById('expCsvBtn').addEventListener('click', () => {
   const lines = ['Function,Bytes,Kind,File,Line'];
@@ -212,6 +244,11 @@ document.getElementById('expCsvBtn').addEventListener('click', () => {
 window.addEventListener('message', (e) => {
   if (e.data && e.data.type === 'update' && e.data.payload) { DATA = e.data.payload; render(); }
   else if (e.data && e.data.type === 'baseline' && e.data.payload) { BASE = e.data.payload; render(); }
+  else if (e.data && e.data.type === 'callgraph' && e.data.payload) {
+    CG_EDGES = e.data.payload.edges || [];
+    computeWcssJs();
+    render();
+  }
 });
 render();
 </script>
