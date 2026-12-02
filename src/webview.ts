@@ -1,7 +1,7 @@
 import { StackEntry } from './parser';
 
-export function getStackWebviewContent(entries: StackEntry[], titleName: string, fileCount: number): string {
-  const payload = JSON.stringify({ titleName, fileCount, entries }).replace(/<\//g, '<\\/');
+export function getStackWebviewContent(entries: StackEntry[], titleName: string, fileCount: number, baseDir = ''): string {
+  const payload = JSON.stringify({ titleName, fileCount, entries, baseDir }).replace(/<\//g, '<\\/');
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -57,6 +57,7 @@ export function getStackWebviewContent(entries: StackEntry[], titleName: string,
   <span id="title" class="mono" style="font-weight:600;font-size:13px;"></span>
   <input id="search" type="text" placeholder="Filter function, file, kind...">
   <span class="right">
+    <label><input type="checkbox" id="flatMode"> Flat table</label>
     <button id="scanBtn" type="button">Scan Build Folder (.su)</button>
     <button id="expCsvBtn" type="button">Export CSV</button>
   </span>
@@ -66,12 +67,27 @@ export function getStackWebviewContent(entries: StackEntry[], titleName: string,
 const vscode = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : null;
 let DATA = ${payload};
 let sort = { key: 'bytes', dir: -1 };
+let flatMode = false;
 let collapsedFiles = new Set();
 const titleEl = document.getElementById('title');
 const searchEl = document.getElementById('search');
 const contentEl = document.getElementById('content');
 
 function esc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+function entryRow(e, maxB) {
+  const w = e.bytes > 0 ? Math.max(2, Math.round((e.bytes / maxB) * 120)) : 0;
+  const kCls = e.kind.includes('bounded') ? 'k-bounded' : e.kind.includes('dynamic') ? 'k-dynamic' : 'k-static';
+  const openAttrs = ' data-openfile="' + esc(e.file) + '" data-openline="' + e.line + '" style="cursor:pointer;"';
+  return '<tr>' +
+    '<td class="mono"><strong>' + esc(e.func) + '</strong></td>' +
+    '<td class="num mono">' + e.bytes + '</td>' +
+    '<td><span class="pill mono ' + kCls + '">' + esc(e.kind) + '</span></td>' +
+    '<td class="mono muted"' + openAttrs + '>' + esc(e.file) + '</td>' +
+    '<td class="num mono muted"' + openAttrs + '>' + e.line + '</td>' +
+    '<td>' + (w ? '<span class="mini-bar" style="width:' + w + 'px"></span>' : '') + '</td>' +
+  '</tr>';
+}
 
 function render() {
   titleEl.textContent = DATA.titleName + ' (' + DATA.fileCount + ' file' + (DATA.fileCount === 1 ? '' : 's') + ')';
@@ -102,6 +118,17 @@ function render() {
     '<div class="card"><div class="card-title">Dynamic / Unbounded</div><div class="card-val mono" style="color:' + (dynCount ? '#f48771' : '#89d185') + ';">' + dynCount + '</div></div>' +
   '</div>';
 
+  if (flatMode) {
+    const rows = visible.slice().sort(cmp);
+    html += '<div class="section-bar"><span class="muted">All functions (' + rows.length + ')</span></div>' +
+      '<table><thead><tr><th data-s="func">Function</th><th class="num" data-s="bytes">Stack (B)</th><th data-s="kind">Kind</th><th data-s="file">Source File</th><th class="num" data-s="line">Line</th><th>Bar</th></tr></thead><tbody>';
+    for (const e of rows.slice(0, 2000)) html += entryRow(e, maxB);
+    html += '</tbody></table>';
+    if (rows.length > 2000) html += '<div class="muted" style="margin-top:6px;">Showing 2000 of ' + rows.length + ' functions</div>';
+    contentEl.innerHTML = html;
+    return;
+  }
+
   html += '<div class="section-bar"><span class="muted">Files (' + groups.length + ')</span>' +
     '<span style="display:inline-flex;gap:6px;">' +
       '<button id="expandFilesBtn" type="button">Expand All</button>' +
@@ -121,18 +148,7 @@ function render() {
       html += '<table><thead><tr>' +
         '<th data-s="func">Function</th><th class="num" data-s="bytes">Stack (B)</th><th data-s="kind">Kind</th><th data-s="file">Source File</th><th class="num" data-s="line">Line</th><th>Bar</th>' +
       '</tr></thead><tbody>';
-      for (const e of g.items.slice(0, 2000)) {
-        const w = e.bytes > 0 ? Math.max(2, Math.round((e.bytes / maxB) * 120)) : 0;
-        const kCls = e.kind.includes('bounded') ? 'k-bounded' : e.kind.includes('dynamic') ? 'k-dynamic' : 'k-static';
-        html += '<tr>' +
-          '<td class="mono"><strong>' + esc(e.func) + '</strong></td>' +
-          '<td class="num mono">' + e.bytes + '</td>' +
-          '<td><span class="pill mono ' + kCls + '">' + esc(e.kind) + '</span></td>' +
-          '<td class="mono muted">' + esc(e.file) + '</td>' +
-          '<td class="num mono muted">' + e.line + '</td>' +
-          '<td>' + (w ? '<span class="mini-bar" style="width:' + w + 'px"></span>' : '') + '</td>' +
-        '</tr>';
-      }
+      for (const e of g.items.slice(0, 2000)) html += entryRow(e, maxB);
       html += '</tbody></table>';
       if (g.items.length > 2000) html += '<div class="muted" style="margin-top:6px;">Showing 2000 of ' + g.items.length + ' functions in this file</div>';
     }
@@ -151,6 +167,11 @@ contentEl.addEventListener('click', (e) => {
   }
   if (e.target.id === 'expandFilesBtn') { collapsedFiles.clear(); render(); return; }
   if (e.target.id === 'collapseFilesBtn') { DATA.entries.forEach(en => collapsedFiles.add(en.file)); render(); return; }
+  const of = e.target.closest('[data-openfile]');
+  if (of && vscode) {
+    vscode.postMessage({ type: 'openFile', file: of.dataset.openfile, line: parseInt(of.dataset.openline || '1', 10), baseDir: DATA.baseDir || '' });
+    return;
+  }
   const th = e.target.closest('th[data-s]');
   if (!th) return;
   const k = th.dataset.s;
@@ -158,6 +179,7 @@ contentEl.addEventListener('click', (e) => {
   render();
 });
 searchEl.addEventListener('input', render);
+document.getElementById('flatMode').addEventListener('change', (e) => { flatMode = e.target.checked; render(); });
 document.getElementById('scanBtn').addEventListener('click', () => { if (vscode) vscode.postMessage({ type: 'scanFolder' }); });
 document.getElementById('expCsvBtn').addEventListener('click', () => {
   const lines = ['Function,Bytes,Kind,File,Line'];

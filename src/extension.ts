@@ -49,7 +49,7 @@ class StackViewProvider implements vscode.CustomReadonlyEditorProvider {
       all.sort((a, b) => b.bytes - a.bytes);
       void webviewPanel.webview.postMessage({
         type: 'update',
-        payload: { titleName: path.basename(dir), fileCount: files.length, entries: all },
+        payload: { titleName: path.basename(dir), fileCount: files.length, entries: all, baseDir: dir },
       });
     };
     const load = async () => {
@@ -59,11 +59,11 @@ class StackViewProvider implements vscode.CustomReadonlyEditorProvider {
         const entries = parseStackUsage(Buffer.from(raw).toString('utf8'));
         if (!initialized) {
           initialized = true;
-          webviewPanel.webview.html = getStackWebviewContent(entries, baseName, 1);
+          webviewPanel.webview.html = getStackWebviewContent(entries, baseName, 1, path.dirname(fsPath));
         } else {
           void webviewPanel.webview.postMessage({
             type: 'update',
-            payload: { titleName: baseName, fileCount: 1, entries },
+            payload: { titleName: baseName, fileCount: 1, entries, baseDir: path.dirname(fsPath) },
           });
         }
       } catch (err) {
@@ -82,6 +82,16 @@ class StackViewProvider implements vscode.CustomReadonlyEditorProvider {
         if (picked && picked[0]) {
           scanDir = picked[0].fsPath;
           await scanFolder(scanDir);
+        }
+      } else if (msg.type === 'openFile' && typeof msg.file === 'string') {
+        const line = typeof msg.line === 'number' && msg.line > 0 ? Math.floor(msg.line) : 1;
+        const base = typeof msg.baseDir === 'string' && msg.baseDir ? msg.baseDir : path.dirname(fsPath);
+        const p = path.isAbsolute(msg.file) ? msg.file : path.join(base, msg.file);
+        try {
+          const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(p));
+          await vscode.window.showTextDocument(doc, { selection: new vscode.Range(line - 1, 0, line - 1, 0) });
+        } catch {
+          void vscode.window.showWarningMessage('Could not open ' + p);
         }
       } else if (msg.type === 'exportCsv' && typeof msg.content === 'string') {
         const target = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(fsPath + '.csv'), filters: { CSV: ['csv'] } });
