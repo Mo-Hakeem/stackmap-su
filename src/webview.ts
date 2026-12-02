@@ -62,6 +62,7 @@ export function getStackWebviewContent(entries: StackEntry[], titleName: string,
     <label><input type="checkbox" id="flatMode"> Flat table</label>
     <button id="diffBtn" type="button">Compare Baseline</button>
     <button id="cgBtn" type="button" title="Load call-graph file (.ci/.txt) for WCSS estimate">Call Graph</button>
+    <button id="cgExportBtn" type="button" title="Export call graph as SVG">Export Graph</button>
     <button id="scanBtn" type="button">Scan Build Folder (.su)</button>
     <button id="expCsvBtn" type="button">Export CSV</button>
   </span>
@@ -130,6 +131,85 @@ function entryRow(e, maxB) {
     '<td>' + (w ? '<span class="mini-bar" style="width:' + w + 'px"></span>' : '') + '</td>' +
   '</tr>';
 }
+
+function exportCallGraphSvg() {
+  if (!CG_EDGES.length) { showToast('Load a call graph first'); return; }
+  const nodes = new Map();
+  const own = new Map();
+  for (const e of DATA.entries) own.set(e.func, Math.max(own.get(e.func) || 0, e.bytes));
+  const callees = new Map(), callers = new Map();
+  for (const e of CG_EDGES) {
+    if (!nodes.has(e.caller)) nodes.set(e.caller, { name: e.caller });
+    if (!nodes.has(e.callee)) nodes.set(e.callee, { name: e.callee });
+    if (!callees.has(e.caller)) callees.set(e.caller, []);
+    callees.get(e.caller).push(e.callee);
+    if (!callers.has(e.callee)) callers.set(e.callee, []);
+    callers.get(e.callee).push(e.caller);
+  }
+  // Depth = longest chain from a root (no callers). Cap layout size.
+  const depth = new Map(), visiting = new Set();
+  const d = (f, guard) => {
+    if (depth.has(f)) return depth.get(f);
+    if (guard > 64 || visiting.has(f)) return 0;
+    visiting.add(f);
+    let best = -1;
+    for (const c of callers.get(f) || []) best = Math.max(best, d(c, guard + 1));
+    visiting.delete(f);
+    const v = best + 1;
+    depth.set(f, v);
+    return v;
+  };
+  for (const f of nodes.keys()) d(f, 0);
+  const byDepth = new Map();
+  for (const [f, dep] of depth) {
+    if (!byDepth.has(dep)) byDepth.set(dep, []);
+    byDepth.get(dep).push(f);
+  }
+  const maxNodes = 250;
+  const pos = new Map();
+  const colW = 190, rowH = 46, top = 30, left = 20;
+  let maxRows = 1;
+  for (const [, fs2] of byDepth) maxRows = Math.max(maxRows, fs2.length);
+  const H = top + maxRows * rowH + 40, W = Math.max(600, (byDepth.size) * colW + left * 2);
+  let emitted = 0;
+  for (const [dep, fs2] of [...byDepth.entries()].sort((a, b) => a[0] - b[0])) {
+    fs2.slice(0, Math.ceil(maxNodes / byDepth.size)).forEach((f, i) => {
+      if (emitted >= maxNodes) return;
+      pos.set(f, { x: left + dep * colW + 60, y: top + i * rowH });
+      emitted++;
+    });
+  }
+  const edgeLines = [];
+  for (const [caller, cs] of callees) {
+    const a = pos.get(caller);
+    if (!a) continue;
+    for (const c of cs) {
+      const b = pos.get(c);
+      if (!b) continue;
+      const w = WCSS.get(caller) || own.get(caller) || 0;
+      const hot = w > budget ? '#f48771' : '#58a6ff';
+      edgeLines.push('<line x1="' + a.x + '" y1="' + (a.y + 10) + '" x2="' + b.x + '" y2="' + b.y + '" stroke="' + hot + '" stroke-width="1.2" opacity="0.55" marker-end="url(#arr)"/>');
+    }
+  }
+  const nodeRects = [];
+  for (const [f, p] of pos) {
+    const wcss = WCSS.get(f);
+    const bytes = own.get(f) || 0;
+    const label = f.length > 22 ? f.slice(0, 20) + '…' : f;
+    const sub = wcss !== undefined ? 'WCSS ' + wcss + ' B' : bytes + ' B';
+    const fill = wcss !== undefined && wcss > budget ? '#3d1d1d' : '#1f2d3d';
+    nodeRects.push('<g><rect x="' + p.x + '" y="' + p.y + '" width="170" height="30" rx="5" fill="' + fill + '" stroke="#58a6ff"/><text x="' + (p.x + 8) + '" y="' + (p.y + 13) + '" fill="#e6edf3" font-size="11" font-family="monospace">' + esc(label) + '</text><text x="' + (p.x + 8) + '" y="' + (p.y + 25) + '" fill="#8b949e" font-size="9" font-family="monospace">' + sub + '</text></g>');
+  }
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '"><defs><marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#58a6ff"/></marker></defs><rect width="100%" height="100%" fill="#0d1117"/>' + edgeLines.join('') + nodeRects.join('') + '<text x="' + left + '" y="18" fill="#8b949e" font-size="12" font-family="monospace">StackMap call graph — ' + nodes.size + ' functions, WCSS budget ' + budget + ' B</text></svg>';
+  if (vscode) vscode.postMessage({ type: 'exportGraph', svg, fileName: 'callgraph.svg' });
+  else {
+    const blob = new Blob([svg], { type: 'image/svg+xml' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'callgraph.svg'; a.click();
+  }
+}
+
+document.getElementById('cgExportBtn').addEventListener('click', exportCallGraphSvg);
 
 function render() {
   titleEl.textContent = DATA.titleName + ' (' + DATA.fileCount + ' file' + (DATA.fileCount === 1 ? '' : 's') + ')';

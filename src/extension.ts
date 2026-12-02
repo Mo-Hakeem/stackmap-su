@@ -125,6 +125,9 @@ class StackViewProvider implements vscode.CustomReadonlyEditorProvider {
       } else if (msg.type === 'exportCsv' && typeof msg.content === 'string') {
         const target = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(fsPath + '.csv'), filters: { CSV: ['csv'] } });
         if (target) await vscode.workspace.fs.writeFile(target, Buffer.from(msg.content, 'utf8'));
+      } else if (msg.type === 'exportGraph' && typeof msg.svg === 'string') {
+        const target = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file((msg.fileName || 'callgraph.svg')), filters: { SVG: ['svg'] } });
+        if (target) await vscode.workspace.fs.writeFile(target, Buffer.from(msg.svg, 'utf8'));
       }
     });
 
