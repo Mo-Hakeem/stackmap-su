@@ -4,6 +4,7 @@ export interface StackEntry {
   func: string;
   bytes: number;
   kind: 'static' | 'dynamic' | 'bounded' | string;
+  baseDir?: string;
 }
 
 export function parseStackUsage(text: string): StackEntry[] {
@@ -39,8 +40,9 @@ export function parseCallGraph(text: string): CallEdge[] {
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith(';') || line.startsWith('#')) continue;
-    let m = /^([A-Za-z_.$][\w.$]*)\s*->\s*([A-Za-z_.$][\w.$]*)/.exec(line);
-    if (m) { pushEdge(edges, seen, m[1], m[2]); continue; }
+    const unq = (s: string) => s.replace(/^"|"$/g, '');
+    let m = /^"?([A-Za-z_.$][\w.$ ]*)"?\s*->\s*"?([A-Za-z_.$][\w.$ ]*)"?/.exec(line);
+    if (m) { pushEdge(edges, seen, unq(m[1]).trim(), unq(m[2]).trim()); continue; }
     m = /^([A-Za-z_.$][\w.$]*)\s+calls?\s+([A-Za-z_.$][\w.$]*)/.exec(line);
     if (m) { pushEdge(edges, seen, m[1], m[2]); continue; }
     m = /^([A-Za-z_.$][\w.$]*)\s*:\s*(.+)$/.exec(line);

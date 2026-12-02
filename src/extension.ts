@@ -39,9 +39,15 @@ class StackViewProvider implements vscode.CustomReadonlyEditorProvider {
     const scanFolder = async (dir: string) => {
       const files = await collectSuFiles(dir);
       const all: StackEntry[] = [];
+      const fileDirs = new Map<string, string>();
       for (const f of files) {
         try {
-          all.push(...parseStackUsage(await fs.promises.readFile(f, 'utf8')));
+          const entries = parseStackUsage(await fs.promises.readFile(f, 'utf8'));
+          for (const e of entries) {
+            e.baseDir = path.dirname(f);
+            fileDirs.set(e.file + ':' + e.line + ':' + e.func, path.dirname(f));
+          }
+          all.push(...entries);
         } catch {
           // Skip unreadable or malformed .su files during folder scans.
         }
@@ -49,7 +55,7 @@ class StackViewProvider implements vscode.CustomReadonlyEditorProvider {
       all.sort((a, b) => b.bytes - a.bytes);
       void webviewPanel.webview.postMessage({
         type: 'update',
-        payload: { titleName: path.basename(dir), fileCount: files.length, entries: all, baseDir: dir },
+        payload: { titleName: path.basename(dir), fileCount: files.length, entries: all, baseDir: dir, fileDirs: Object.fromEntries(fileDirs) },
       });
     };
     const load = async () => {
@@ -81,6 +87,7 @@ class StackViewProvider implements vscode.CustomReadonlyEditorProvider {
         const picked = await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, defaultUri: vscode.Uri.file(path.dirname(fsPath)) });
         if (picked && picked[0]) {
           scanDir = picked[0].fsPath;
+          setupWatcher();
           await scanFolder(scanDir);
         }
       } else if (msg.type === 'openFile' && typeof msg.file === 'string') {
@@ -126,15 +133,24 @@ class StackViewProvider implements vscode.CustomReadonlyEditorProvider {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => { void load(); }, 250);
     };
-    const watcher = vscode.workspace.createFileSystemWatcher(
-      new vscode.RelativePattern(vscode.Uri.file(path.dirname(fsPath)), baseName)
-    );
-    watcher.onDidChange(scheduleLoad);
-    watcher.onDidCreate(scheduleLoad);
+    const changeSub = vscode.workspace.onDidChangeTextDocument((e) => {
+      if (e.document.uri.toString() === document.uri.toString()) scheduleLoad();
+    });
+    let watcher: vscode.FileSystemWatcher | undefined;
+    const setupWatcher = () => {
+      watcher?.dispose();
+      const dir = scanDir || path.dirname(fsPath);
+      const pat = scanDir ? '**/*.su' : baseName;
+      watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), pat));
+      watcher.onDidChange(scheduleLoad);
+      watcher.onDidCreate(scheduleLoad);
+    };
+    setupWatcher();
 
     webviewPanel.onDidDispose(() => {
       if (timer) clearTimeout(timer);
-      watcher.dispose();
+      changeSub.dispose();
+      watcher?.dispose();
       msgSub.dispose();
     });
   }

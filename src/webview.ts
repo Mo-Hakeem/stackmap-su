@@ -117,7 +117,7 @@ function entryRow(e, maxB) {
   const b0 = baseMap.get(e.file + ':' + e.line + ':' + e.func);
   const delta = BASE && b0 !== undefined ? e.bytes - b0 : null;
   const deltaHtml = delta !== null && delta !== 0 ? ' <span style="color:' + (delta > 0 ? '#f48771' : '#89d185') + ';">(' + (delta > 0 ? '+' : '') + delta + ')</span>' : '';
-  const openAttrs = ' data-openfile="' + esc(e.file) + '" data-openline="' + e.line + '" style="cursor:pointer;"';
+  const openAttrs = ' data-openfile="' + esc(e.file) + '" data-openline="' + e.line + '" data-openbase="' + esc(e.baseDir || '') + '" style="cursor:pointer;"';
   const wcss = WCSS.get(e.func);
   const wcssHtml = wcss !== undefined ? '<td class="num mono" style="color:' + (wcss > budget ? '#f48771' : '#9cdcfe') + ';font-weight:600;">' + wcss + '</td>' : '<td class="num mono muted">-</td>';
   return '<tr class="' + (over ? 'over-budget' : '') + '">' +
@@ -221,7 +221,7 @@ contentEl.addEventListener('click', (e) => {
   if (e.target.id === 'collapseFilesBtn') { DATA.entries.forEach(en => collapsedFiles.add(en.file)); render(); return; }
   const of = e.target.closest('[data-openfile]');
   if (of && vscode) {
-    vscode.postMessage({ type: 'openFile', file: of.dataset.openfile, line: parseInt(of.dataset.openline || '1', 10), baseDir: DATA.baseDir || '' });
+    vscode.postMessage({ type: 'openFile', file: of.dataset.openfile, line: parseInt(of.dataset.openline || '1', 10), baseDir: of.dataset.openbase || DATA.baseDir || '' });
     return;
   }
   const th = e.target.closest('th[data-s]');
@@ -237,12 +237,13 @@ document.getElementById('diffBtn').addEventListener('click', () => { if (vscode)
 document.getElementById('cgBtn').addEventListener('click', () => { if (vscode) vscode.postMessage({ type: 'pickCallGraph' }); });
 document.getElementById('scanBtn').addEventListener('click', () => { if (vscode) vscode.postMessage({ type: 'scanFolder' }); });
 document.getElementById('expCsvBtn').addEventListener('click', () => {
+  const csvq = (s) => '"' + String(s ?? '').replace(/"/g, '""') + '"';
   const lines = ['Function,Bytes,Kind,File,Line'];
-  for (const e of DATA.entries) lines.push([JSON.stringify(e.func), e.bytes, e.kind, JSON.stringify(e.file), e.line].join(','));
+  for (const e of DATA.entries) lines.push([csvq(e.func), e.bytes, csvq(e.kind), csvq(e.file), e.line].join(','));
   if (vscode) vscode.postMessage({ type: 'exportCsv', content: lines.join('\\n') });
 });
 window.addEventListener('message', (e) => {
-  if (e.data && e.data.type === 'update' && e.data.payload) { DATA = e.data.payload; render(); }
+  if (e.data && e.data.type === 'update' && e.data.payload) { DATA = e.data.payload; computeWcssJs(); render(); }
   else if (e.data && e.data.type === 'baseline' && e.data.payload) { BASE = e.data.payload; render(); }
   else if (e.data && e.data.type === 'callgraph' && e.data.payload) {
     CG_EDGES = e.data.payload.edges || [];
