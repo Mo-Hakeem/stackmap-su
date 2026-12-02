@@ -2,7 +2,7 @@
   "name": "stackmap-su",
   "displayName": "StackMap — GCC Stack Usage Analyzer",
   "description": "Analyze GCC -fstack-usage (.su) files: rank functions by stack bytes, flag dynamic/unbounded frames, scan entire build folders, and export CSV.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "MohamedHakeem",
   "license": "MIT",
   "icon": "icon.png",
