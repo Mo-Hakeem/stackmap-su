@@ -78,19 +78,23 @@ function render() {
   const q = searchEl.value.trim().toLowerCase();
   const match = (e) => !q || e.func.toLowerCase().includes(q) || e.file.toLowerCase().includes(q) || e.kind.toLowerCase().includes(q);
   const cmp = (a, b) => typeof a[sort.key] === 'string' ? a[sort.key].localeCompare(b[sort.key]) * sort.dir : (a[sort.key] - b[sort.key]) * sort.dir;
+  const visible = DATA.entries.filter(match);
   const byFile = new Map();
-  for (const e of DATA.entries) {
-    if (!match(e)) continue;
+  for (const e of visible) {
     const arr = byFile.get(e.file);
     if (arr) arr.push(e); else byFile.set(e.file, [e]);
   }
   const groups = Array.from(byFile.entries())
-    .map(([file, items]) => ({ file, items: items.sort(cmp) }))
-    .sort((a, b) => (b.items[0] ? b.items[0].bytes : 0) - (a.items[0] ? a.items[0].bytes : 0) || a.file.localeCompare(b.file));
+    .map(([file, items]) => {
+      const sorted = items.sort(cmp);
+      const max = sorted.reduce((m, e) => Math.max(m, e.bytes), 0);
+      return { file, items: sorted, max };
+    })
+    .sort((a, b) => b.max - a.max || a.file.localeCompare(b.file));
 
-  const maxB = DATA.entries.reduce((m, r) => Math.max(m, r.bytes), 1);
-  const top = DATA.entries[0];
-  const dynCount = DATA.entries.filter(e => e.kind.includes('dynamic')).length;
+  const maxB = visible.reduce((m, r) => Math.max(m, r.bytes), 1);
+  const top = visible.reduce((m, e) => (!m || e.bytes > m.bytes ? e : m), null);
+  const dynCount = visible.filter(e => e.kind.includes('dynamic') && !e.kind.includes('bounded')).length;
 
   let html = '<div class="cards">' +
     '<div class="card"><div class="card-title">Functions</div><div class="card-val mono">' + DATA.entries.length.toLocaleString() + '</div></div>' +
@@ -106,7 +110,7 @@ function render() {
 
   for (const g of groups) {
     const col = collapsedFiles.has(g.file);
-    const maxFile = g.items.length ? g.items[0].bytes : 0;
+    const maxFile = g.max;
     html += '<div class="card file-card">' +
       '<div class="file-head">' +
         '<button data-togglefile="' + esc(g.file) + '" type="button" style="padding:1px 6px;">' + (col ? '&#9656; ' : '&#9662; ') + '</button>' +
@@ -119,7 +123,7 @@ function render() {
       '</tr></thead><tbody>';
       for (const e of g.items.slice(0, 2000)) {
         const w = e.bytes > 0 ? Math.max(2, Math.round((e.bytes / maxB) * 120)) : 0;
-        const kCls = e.kind.includes('dynamic') ? 'k-dynamic' : e.kind.includes('bounded') ? 'k-bounded' : 'k-static';
+        const kCls = e.kind.includes('bounded') ? 'k-bounded' : e.kind.includes('dynamic') ? 'k-dynamic' : 'k-static';
         html += '<tr>' +
           '<td class="mono"><strong>' + esc(e.func) + '</strong></td>' +
           '<td class="num mono">' + e.bytes + '</td>' +
